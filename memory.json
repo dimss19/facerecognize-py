@@ -1,0 +1,82 @@
+{
+  "project": "facedetection",
+  "purpose": "Benchmark face recognition (CLI, PRD awal) + GUI absensi wajah real-time. PRD asli dihapus 2026-12-24; file ini penggantinya sebagai konteks AI.",
+  "runtime": {
+    "python": "3.13 via .venv (py -3.13 -m venv .venv)",
+    "entrypoints": {
+      "benchmark_cli": ".\\.venv\\Scripts\\python.exe -m src.runner --config config.yaml",
+      "gui": ".\\.venv\\Scripts\\python.exe -m src.app_gui  (atau double-click run_gui.bat)"
+    }
+  },
+  "guardrails_akrasi_wajib": [
+    "Alignment 5-titik Umeyama cv2.estimateAffinePartial2D ke template ArcFace 112x112 (src/aligner.py ARCFACE_REF), jangan crop-resize bbox",
+    "Embedder: BGR->RGB, (pixel-127.5)/128.0, NCHW float32; MiniFASNet: BGR dipertahankan, crop 2.7x bbox",
+    "Selalu L2-normalize embedding; similarity = dot product pada vektor ternormalisasi",
+    "Pilih wajah terbesar x score tertinggi dengan score>=0.5, jangan index 0 diam-diam; skip+hitung gambar tanpa wajah",
+    "Benchmark: FAR/FRR/EER dari semua pasangan genuine/impostor, threshold 0.00..1.00 step 0.01, metrik utama TAR@FAR=0.001"
+  ],
+  "files": {
+    "config.yaml": "Dataset + pipelines benchmark (det_500m/w600k_mbf; liveness opsional hanya dimuat jika file ada)",
+    "src/interfaces.py": "ABC FaceDetector.detect, LivenessDetector.predict, FaceEmbedder.embed",
+    "src/aligner.py": "align() Umeyama + pick_best_face() + estimasi pose enrollment: estimate_pose()/classify_pose() -> bucket lurus/kanan/kiri/atas/bawah dari geometri landmarks (yaw batas 0.16; atas/bawah dari rasio mulut-hidung/eye_dist: frontal ~0.58, bawah<0.47, atas>0.66)",
+    "src/adapters/scrfd.py": "SCRFDDetector. Output model berkelompok [score x3, bbox x3, kps x3] strides 8/16/32, 2 anchors. Preprocess (x-127.5)/128 BGR NCHW. JANGAN asumsikan urutan per-level. NMS: cv2.dnn.NMSBoxes wajib format xywh (konversi dari xyxy di _nms). _decode menjaga batas idx terhadap centers/bbox/kps.",
+    "src/adapters/arcface_onnx.py": "ArcFaceOnnxEmbedder + l2_normalize()",
+    "src/adapters/minifasnet.py": "MiniFASNetV2, crop_scale 2.7, input 80, real_index 1. Kontrak mengikuti export: file DeepFace terinstall = pixel MENTAH 0-255 NHWC + softmax tertanam (adapter probe saat init: _baked_probs; crop persegi panjang digeser agar muat frame ala FasNetUtils DeepFace). Export logits lain tetap ditangani (/255 + softmax manual).",
+    "src/evaluator.py": "pair_scores, metrics_table, eer, tar_at_far, apcer_bpcer, timing_stats",
+    "src/runner.py": "Benchmark CLI: warmup 5x, embedding cache di results/cache (kunci pipeline+path+mtime+size), output results/summary.{csv,json} + roc.png. Path model relatif ke folder config via build_pipeline(cfg, root), bukan cwd.",
+    "src/face_engine.py": "Wrapper GUI di atas adapter yang sama: detect_best, embed_face, is_live, cosine()",
+    "src/storage.py": "data/embeddings.json [{name, embedding[512], saved_at}] tanpa foto; data/attendance_log.json [{name,time,score}]; match() = skor cosine tertinggi >= threshold, melewati baris rusak/dimensi beda tanpa crash (kosong/semua ter-skip -> (None,-1.0)). Load memvalidasi list (JSON rusak->[]), tulis atomik via file .tmp + replace. list_people() ringkasan per orang + delete_person() untuk menu Data Wajah.",
+    "src/app_gui.py": "tkinter+Notebook. Tab Registrasi: kamera saja (upload DIHAPUS), enrollment ala Face ID — tombol Mulai Pindai Wajah memandu 5 pose (lurus/kanan/kiri/atas/bawah), sampel hanya diterima untuk frame yang lolos kualitas (skor>=0.6, bbox>=90px, sharpness Laplacian>=25) dan bukan duplikat (cosine embedding dengan sampel tersimpan untuk orang ini >= DEDUP_COSINE 0.98 -> di-skip), minimal MIN_SAMPLES=10 sampel unik per orang (re-enroll menghitung sampel yang sudah tersimpan), stop butuh semua pose AND >=10; pacing COLLECT_PACING=0.6 dtk antar sampel, timeout ~300 percobaan, sampel parsial tetap tersimpan. Kamera MIRROR: frame di-flip horizontal (cv2.flip 1) sekali di _tick sebelum dipakai semua jalur (tampil/deteksi/pose/embedding konsisten mirrored; prompt pose kanan/kiri mengikuti arah layar). Tab Absen: live bbox+match, slider threshold default 0.50, log anti-spam 5 dtk/nama, status eksplisit 'Tidak ada wajah terdeteksi'/'Model belum dimuat'. Tab ketiga 'Data Wajah': tabel nama/jumlah sampel/dimensi/terakhir disimpan per orang + detail + hapus orang + refresh otomatis tiap pindah tab/simpan sampel. Engine preset 'Ringan' AUTO-LOAD saat GUI start (dulu kosong sampai klik manual — penyebab wajah tak terdeteksi di Absen bila langsung ke tab itu); kegagalan load hanya tampil di status, bukan popup startup. Dropdown detektor/embedder/anti-spoof TERFILTER per peran via models_by_role() (det_10g tidak muncul di embedder); dropdown Preset 5 tingkat (Sangat Ringan..Sangat Berat, lihat PRESETS) sekali klik set+load ketiganya. Ganti pilihan langsung reload; tombol Refresh Daftar. Error via messagebox, tanpa crash. _tick memakai try/finally: satu exception tidak membunuh loop kamera (after selalu dijadwalkan ulang).",
+    "tests/test_core.py": "12 test: align, pick_best_face, l2, evaluator separable, SCRFD grouped-decode regression, storage match/log, MiniFASNet batch-layout, GUI role-filter+PRESETS, classify_pose buckets, audit regressions, people listing/delete, enrollment pacing/dedup/min samples. Jalankan: $env:PYTHONPATH='.'; .\\.venv\\Scripts\\python.exe tests\\test_core.py"
+  },
+  "models_terinstall": {
+    "models/det_500m.onnx": "SCRFD 500M, 2.41MB, ringan (dari buffalo_sc)",
+    "models/det_10g.onnx": "SCRFD 10G, 16.14MB, lebih akurat (dari buffalo_l)",
+    "models/w600k_mbf.onnx": "MobileFaceNet 512D, 12.99MB (dari buffalo_sc)",
+    "models/w600k_r50.onnx": "ArcFace ResNet50 512D, 166.31MB (dari buffalo_l)",
+    "models/minifasnetv2.onnx": "MiniFASNetV2 anti-spoofing 3-kelas (real=index1), 1.67MB, input NHWC 80x80. Sumber: serengil/deepface_models release v1.0 aset 2.7_80x80_MiniFASNetV2.onnx, SHA256 2e0b0bdc...1bbb29 terverifikasi cocok"
+  },
+  "sumber_model": "https://github.com/deepinsight/insightface/releases/download/model-zoo/buffalo_sc.zip (14.3MB) dan buffalo_l.zip (275MB, hanya det_10g+w600k_r50 yang disalin)",
+  "status_terverifikasi_2026_12_24": [
+    "12/12 unit test lolos (termasuk audit regressions + listing/delete per orang + enrollment pacing/dedup/min samples)",
+    "Audit 2026-12-24: 6 bug terbukti diperbaiki (NMS xywh, match crash, _tick finally, JSON non-list, tulis atomik, path runner relatif config) — detail di perbaikan_penting",
+    "5 preset FaceEngine load semua: Sangat Ringan..Sangat Berat (anti-spoof aktif di Ringan ke atas, predict jalan); 4 kombinasi detxemb lama juga terverifikasi embed 512D norm 1.0; gambar kosong -> tidak ada deteksi",
+    "GUI smoke-test: window hidup tanpa error",
+    "claude-mem MCP sudah dihapus dari opencode.json user (mcp kini hanya context7); file plugin plugins/claude-mem.js MASIH ada (belum dihapus user)"
+  ],
+  "perbaikan_penting": [
+    "SCRFD: output berkelompok [score x3,bbox x3,kps x3] bukan per-level; terbukti IndexError pada det_500m asli sebelum diperbaiki + ada test regresi",
+    "SCRFD preprocess wajib (x-127.5)/128, bukan pixel mentah 0-255",
+    "app_gui.py: import absolut 'from src import ...' + sys.path bootstrap ROOT, jadi bisa jalan dua cara: '-m src.app_gui' dari root ATAU 'python src\\app_gui.py' dari folder src. JANGAN pakai python sistem (tidak ada cv2) — selalu .venv.",
+    "_pick() di scrfd.py hanya cabang fallback non-9-output; jalur utama = grouping di atas",
+    "Dropdown GUI dulu menampilkan SEMUA .onnx di setiap peran (det_10g bisa dipilih sebagai embedder) dan anti-spoof muncul padahal file belum ada. Fix: models_by_role() memfilter per peran; preset menggantikan kombinasi manual sebagai jalan utama",
+    "Bug enrollment: pose 'bawah' tidak pernah terisi. Akar: fitur pitch hidung-mata jenuh ~0.67 pada nunduk 30deg (simulasi proyeksi 3D) di bawah threshold 0.72. Fix: klasifikasi atas/bawah dari rasio mulut-hidung (nunduk: mulut naik mendekati hidung, 0.58->0.40 pada 20deg). Test regresi kasus mulut-naik ditambahkan",
+    "Audit bug 2026-12-24 (semua direproduksi sebelum fix): (1) scrfd._nms mengirim xyxy ke cv2.dnn.NMSBoxes yang mengharapkan xywh -> deteksi valid jauh dari origin tertelan; (2) storage.match crash ValueError/KeyError pada dimensi beda/baris rusak, dan di GUI exception itu membunuh loop _tick karena after() tidak terjadwal ulang — fix match skip + _tick try/finally; (3) embeddings.json berisi dict membuat save_embedding crash AttributeError — load kini memvalidasi list; (4) _save tidak atomik (crash tengah tulis = enrollment hilang) — kini .tmp+replace; (5) _decode tanpa penjaga batas centers/bbox/kps; (6) runner.build_pipeline memakai path relatif cwd, kini relatif folder config. MiniFASNet._crop juga dijaga side>=1",
+    "Wajah tidak terdeteksi di Absen: engine belum pernah dimuat (preset hanya tampil sebagai teks, load hanya terjadi saat user ganti dropdown/klik Muat Model) -> GUI kini auto-load preset Ringan saat start + status Absen eksplisit membedakan 'model belum dimuat' vs 'tidak ada wajah' vs anti-spoof vs tidak dikenal",
+    "Bug anti-spoof menolak wajah asli (screenshot user 2026-12-24): adapter lama membagi pixel /255 lalu softmax manual, padahal graph DeepFace mengharapkan pixel mentah 0-255 dengan softmax tertanam — double-softmax saja menekan p_real 0.6 menjadi 0.43 (<0.5, tertolak). Fix: probe _baked_probs saat init (raw+tanpa softmax ulang) vs jalur logits (/255+softmax); crop diganti algoritma FasNetUtils DeepFace (kotak persegi digeser, bukan clamp). Terverifikasi sampel referensi QingHeYang: foto asli T1 is_live spoof_score~0.00005, foto palsu F1 tertolak spoof_score 0.97. GUI kini menampilkan skor spoof % pada status penolakan",
+    "Sintesis riset jumlah sampel/pacing (2026-12-24, disimpan research_notes/jumlah sampel enrollment wajah/efektivitas jumlah sampel.md): template size study (arXiv:1603.03958) saturasi ~3 media; Faltemier 2008 (4-5 signifikan vs 1); praktik proyek (5-20, default 10-15) + IJB-A (avg 11.4). Code: _collect_step pakai COLLECT_PACING=0.6 dtk, MIN_SAMPLES=10, dedup cosine>=0.98 (is_duplicate); berhenti butuh semua pose AND >=10 sampel unik; 5 sampel (1 per pose) dan pacing 0,25 dtk diubah."
+  ],
+  "konvensi_sesi": {
+    "ponytail": "ultra, persisten di ~/.config/opencode/.ponytail-active",
+    "caveman": "ultracave aktif sampai user bilang stop caveman/normal mode",
+    "bahasa": "Indonesia, terse"
+  },
+  "belum_dikerjakan": [
+    "Benchmark akurasi/kecepatan per kombinasi model (butuh dataset wajah asli)",
+    "Smoke test kamera+deteksi wajah asli end-to-end di GUI",
+    "Kalibrasi threshold pose enrollment (yaw 0.16, rasio mulut-hidung 0.47/0.66, sharpness 25) terhadap wajah/kamera asli — bucket bisa meleset untuk geometri wajah berbeda",
+    "Uji anti-spoofing end-to-end di kamera user (lolos sampel referensi T1/F1; DeepFace asli memakai 2 model V2+V1SE digabung — proyek hanya V2, pertimbangkan tambah V1SE jika false-reject masih terjadi)",
+    "Registrasi ulang wajib setelah ganti embedder: embedding antar-model tidak comparable"
+  ],
+  "aturan_ubah_kode": [
+    "Baca memory.json ini dulu; baca file kode hanya yang relevan dengan perubahan",
+    "Pakai ulang adapter/aligner yang ada, jangan tulis ulang dari nol",
+    "Perubahan non-trivial wajib sertakan/.update test di tests/test_core.py"
+  ],
+  "kebijakan_tulis_memory_WAJIB": [
+    "SETIAP perubahan kode/konfigurasi/model/data WAJIB menulis update ke memory.json pada sesi yang sama, SEBELUM menjawab selesai",
+    "Yang wajib dicatat: file diubah/ditambah/dihapus, model baru, keputusan desain, bug+perbaikannya, hasil test/verifikasi terbaru, pekerjaan tersisa",
+    "Jangan biarkan memory.json basi: jika suatu fakta di sini sudah tidak benar setelah perubahan, perbaiki di sesi yang sama",
+    "Validasi JSON setelah menulis (python -m json.tool memory.json)"
+  ]
+}

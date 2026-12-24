@@ -1,0 +1,18 @@
+dataset:
+  genuine: dataset/genuine
+  spoof: dataset/spoof
+output_dir: results
+warmup_runs: 5
+pipelines:
+  - name: scrfd_arcface
+    detector:
+      model: models/det_500m.onnx
+      input_size: 640
+      score_threshold: 0.5
+    liveness:
+      model: models/minifasnetv2.onnx  # opsional: file belum ada, kosongkan untuk nonaktif
+      input_size: 80
+      crop_scale: 2.7
+      threshold: 0.5
+    embedder:
+      model: models/w600k_mbf.onnx
